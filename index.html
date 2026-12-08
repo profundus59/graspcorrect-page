@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GraspCorrect: Robotic Grasp Correction via Vision-Language Model-Guided Feedback</title>
+  <meta name="description" content="GraspCorrect is a plug-and-play module that improves grasp stability of robot manipulation policies through vision-language model-guided feedback.">
+  <meta property="og:title" content="GraspCorrect: Robotic Grasp Correction via VLM-Guided Feedback">
+  <meta property="og:description" content="A plug-and-play module that corrects the grasp of existing robot policies using VLM-guided feedback. RLBench and CALVIN.">
+  <meta property="og:image" content="static/images/paper/fig2_pipeline.webp">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="static/images/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/css/style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <h1 class="title"><span class="brand">GraspCorrect</span>: Robotic Grasp Correction<br class="br-wide"> via Vision-Language Model-Guided Feedback</h1>
+
+    <p class="authors">
+      <span class="author">Sungjae Lee<sup>*1</sup></span>
+      <span class="author">Yeonjoo Hong<sup>*1</sup></span>
+      <span class="author">Kwang In Kim<sup>1,2</sup></span>
+    </p>
+    <p class="affils">
+      <span><sup>1</sup>Graduate School of AI, POSTECH</span>
+      <span><sup>2</sup>Dept. of EE, POSTECH</span>
+      <span class="eq"><sup>*</sup>Equal contribution</span>
+    </p>
+
+    <nav class="links" aria-label="Paper links">
+      <a class="btn" href="https://arxiv.org/abs/2503.15035">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6z M14 2v6h6" /></svg>arXiv</a>
+      <a class="btn" href="https://arxiv.org/pdf/2503.15035">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16" /></svg>PDF</a>
+      <span class="btn btn-disabled" aria-disabled="true" title="Code release coming soon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5" /></svg>Code <small>(coming soon)</small></span>
+      <a class="btn" href="#bibtex">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v17l-5-3-5 3z" /></svg>BibTeX</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+  <!-- ===================== TEASER ===================== -->
+  <section class="wrap teaser" aria-labelledby="teaser-h">
+    <h2 id="teaser-h" class="sr-only">Why grasping matters</h2>
+    <div class="teaser-grid">
+      <figure class="card">
+        <img src="static/images/paper/fig1_teaser.webp" width="1800" height="1248"
+             alt="Insert peg task, 'Put the ring on the green spoke'. Left: a stable grasp leads to task success. Right: a slightly rotated grasp leads to task failure.">
+        <figcaption>A small grasp error decides the episode: the same <em>insert peg</em> trajectory succeeds with a stable grasp (left) and fails with a slightly rotated one (right).</figcaption>
+      </figure>
+      <div class="card teaser-chart">
+        <h3>Is manipulation solved? Not at the grasp.</h3>
+        <p class="muted">Replaying a demonstrated <strong>stable grasp</strong> up to the grasp point, then letting the policy continue, raises task success by up to <strong>+26.4 points</strong>.</p>
+        <div id="prelim-chart" class="chart" role="img" aria-label="Task success of the original policy versus the grasp-guided policy on five challenging RLBench tasks"></div>
+        <p class="chart-legend" aria-hidden="true">
+          <span class="li"><span class="key key-base"></span>Original policy</span>
+          <span class="li"><span class="key key-ours"></span>Stable grasp provided</span>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== TL;DR + ABSTRACT ===================== -->
+  <section class="wrap narrow" aria-labelledby="abstract-h">
+    <p class="tldr"><strong>TL;DR</strong> GraspCorrect is a <em>plug-and-play</em> module that steps in only at the grasp moment: a vision-language model picks stable contact points, a composited goal image shows the ideal grasp, and a goal-conditioned diffusion policy turns it into a corrected end-effector pose. It improves PerAct, Act3D, 3D Diffuser Actor and RVT-2 on RLBench, and SuSIE, 3D Diffuser Actor, GR-MG and MoDE on CALVIN, <strong>without retraining the base policy and without degrading any task</strong>.</p>
+
+    <h2 id="abstract-h">Abstract</h2>
+    <p>Despite significant advancements in robotic manipulation, achieving consistent and stable grasping remains a fundamental challenge, often limiting the successful execution of complex tasks. Our analysis reveals that even state-of-the-art policy models frequently exhibit unstable grasping behaviors, leading to failure cases that create bottlenecks in real-world robotic applications. To address these challenges, we introduce GraspCorrect, a plug-and-play module designed to enhance grasp performance through vision-language model-guided feedback. GraspCorrect employs an iterative visual question-answering framework with two key components: grasp-guided prompting, which incorporates task-specific constraints, and object-aware sampling, which ensures the selection of physically feasible grasp candidates. By iteratively generating intermediate visual goals and translating them into joint-level actions, GraspCorrect significantly improves grasp stability and consistently enhances task success rates across existing policy models in the RLBench and CALVIN datasets.</p>
+  </section>
+
+  <!-- ===================== METHOD ===================== -->
+  <section class="band" aria-labelledby="method-h">
+    <div class="wrap">
+      <h2 id="method-h">Method</h2>
+      <p class="lede narrow-text">GraspCorrect activates at the grasp moment <var>t(g)</var>, when the gripper contacts the target object. Given the current observation–action pair and a pre-grasp observation from <var>W</var> frames earlier, it predicts a corrective grasp action <var>a</var><sup>o</sup> ∈ ℝ<sup>8</sup> (position, quaternion, gripper state) in three stages.</p>
+      <figure class="figure-wide card">
+        <img src="static/images/paper/fig2_pipeline.webp" width="3200" height="1126"
+             alt="Overview of GraspCorrect: progress from pre-grasp to grasp to goal state; (1) VLM-guided grasp detection with task-specific grasp description and iterative question answering; (2) visual goal generation by compositing background, object and gripper; (3) action generation predicting the corrected grasp pose.">
+        <figcaption><strong>Overview.</strong> Grasp detection predicts the desired contact points through task-specific VLM guidance and iterative question answering; visual goal generation synthesises a goal-state image by composition; action generation predicts and executes the corrective action.</figcaption>
+      </figure>
+
+      <ol class="stages">
+        <li class="stage stage-1">
+          <span class="stage-num">1</span>
+          <h3>VLM-guided grasp detection</h3>
+          <p>Spatial reasoning framed as iterative visual question answering, building on PIVOT. A <strong>grasp-guided prompt</strong> first asks the VLM to describe stable contact positions for each finger. <strong>Object-aware sampling</strong> then places candidates on the object contour (LangSAM mask), and the VLM keeps the most promising ones, around which new candidates are resampled.</p>
+          <dl class="facts"><div><dt>Window</dt><dd><var>W</var> = 4</dd></div><div><dt>Iterations</dt><dd><var>T</var> = 4</dd></div><div><dt>Top-n</dt><dd>3</dd></div></dl>
+        </li>
+        <li class="stage stage-2">
+          <span class="stage-num">2</span>
+          <h3>Visual goal generation</h3>
+          <p>Occluded background is restored with <strong>LaMa</strong> inpainting, then the restored background, the gripper and the transformed object are blended into a goal-state image <var>o</var><sup>*</sup><sub>t(g)</sub>, aligned with the selected contact points through rotations and translations.</p>
+          <dl class="facts"><div><dt>Type</dt><dd>2-D compositing</dd></div><div><dt>Training</dt><dd>none</dd></div></dl>
+        </li>
+        <li class="stage stage-3">
+          <span class="stage-num">3</span>
+          <h3>Action generation</h3>
+          <p>A <strong>goal-conditioned behaviour cloning</strong> policy implemented as a DDPM: a ResNet-34 encoder (GroupNorm) over the stacked current and goal images, conditioned on the current action, followed by a 3-layer MLP. Position and rotation noise are weighted by <var>λ</var>.</p>
+          <dl class="facts"><div><dt>Encoder</dt><dd>ResNet-34</dd></div><div><dt><var>λ</var></dt><dd>0.2</dd></div><div><dt>Trained</dt><dd>once</dd></div></dl>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ===================== INTERACTIVE STEP-THROUGH ===================== -->
+  <section class="wrap" aria-labelledby="steps-h">
+    <h2 id="steps-h">Step through a correction</h2>
+    <p class="lede narrow-text">Scrub through one grasp correction from start to finish: the base policy's grasp, each round of contact-point refinement for the left and right finger, the composited visual goal, and the corrected grasp.</p>
+
+    <div class="stepper card" id="stepper">
+      <div class="tabs" role="tablist" aria-label="Example task" id="step-tabs"></div>
+      <div class="stepper-body">
+        <div class="viewer">
+          <div class="viewer-frame"><img id="step-img" alt="" width="256" height="256"></div>
+          <span class="stage-chip" id="step-chip"></span>
+        </div>
+        <div class="step-info">
+          <ol class="stage-track" id="stage-track" aria-hidden="true">
+            <li data-stage="input">Input</li>
+            <li data-stage="stage1">① Grasp detection</li>
+            <li data-stage="stage2">② Visual goal</li>
+            <li data-stage="stage3">③ Action</li>
+          </ol>
+          <p class="step-count" id="step-count" aria-live="polite"></p>
+          <h3 id="step-label"></h3>
+          <p id="step-note" class="muted"></p>
+          <div class="step-controls">
+            <button type="button" class="icon-btn" id="step-prev" aria-label="Previous step">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+            <button type="button" class="icon-btn" id="step-play" aria-label="Play">
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true" class="i-pause"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg></button>
+            <button type="button" class="icon-btn" id="step-next" aria-label="Next step">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+            <input type="range" id="step-range" min="0" max="0" value="0" aria-label="Step">
+          </div>
+        </div>
+      </div>
+      <div class="filmstrip" id="filmstrip" aria-label="All steps"></div>
+    </div>
+    <p class="note">Selected examples from GraspCorrect runs in RLBench (wrist camera). Refinement frames are crops around the object; numbered circles are candidate contacts, red rings mark the candidates the VLM selected.</p>
+  </section>
+
+  <!-- ===================== PROMPTING + SAMPLING ===================== -->
+  <section class="band" aria-labelledby="sampling-h">
+    <div class="wrap">
+      <h2 id="sampling-h">Grasp-guided prompting &amp; object-aware sampling</h2>
+      <div class="two-col">
+        <figure class="card">
+          <img src="static/images/paper/fig3_pivot_vs_ours.webp" width="1552" height="1979" loading="lazy"
+               alt="Iterative grasp point refinement on a wine bottle. Top, PIVOT: candidates scattered across the whole image, often off the object. Bottom, ours: candidates sampled on the object contour from its segmentation mask, converging to a contact on the bottle neck.">
+          <figcaption><strong>PIVOT vs. ours.</strong> Without target-specific context, PIVOT often selects points that never touch the object. Sampling on the object contour keeps every candidate physically viable.</figcaption>
+        </figure>
+        <div>
+          <div class="card">
+            <h3>Ablation: grasp detection components</h3>
+            <p class="muted">Task success over the five most challenging RLBench tasks.</p>
+            <div id="ablation-chart" class="chart" role="img" aria-label="Ablation: 30.6 percent with neither component, 42.5 percent with grasp-guided prompting, 73.8 percent with both grasp-guided prompting and object-aware sampling"></div>
+          </div>
+          <div class="card">
+            <h3>Sequential finger placement</h3>
+            <p class="muted">The left finger is placed first and marked on the image; the right finger is then chosen with the prompt <q>Be aware that the red circle indicates the left gripper's contact position</q>. Placing both fingers independently often produced infeasible grasps.</p>
+          </div>
+          <details class="card prompt">
+            <summary>Show the prompts</summary>
+            <h4>Grasp-guided prompt</h4>
+            <pre><code>You are a robot equipped with a parallel-jaw gripper, performing the task '{task_desc}'.
+Analyze the provided pre-grasp pose of an object and specify precise contact positions
+for each robot gripper to achieve a stable grasp. Describe the contact position as
+much detail as possible using numerical expressions. Avoid using exact coordinates.
+Respond in the format: 'Left: [1 sentence starting with ''Position the left
+gripper'']. Right: [1 sentence starting with ''Position the right gripper'']'. Let's
+think step by step.</code></pre>
+            <h4>Iterative VQA prompt (adapted from PIVOT, top_n = 3)</h4>
+            <pre><code>INSTRUCTIONS: You are tasked to locate an object, region, or point in space in the
+given annotated image according to a description. The image is annotated with numbered
+circles.
+Choose the top {top_n} circles that have the most overlap with and/or is closest to what
+the description is describing in the image. You are a five-time world champion in this
+game. Give a one sentence analysis of why you chose those points. Provide your answer
+at the end in a valid JSON of this format: "points": [].
+DESCRIPTION: {description}
+IMAGE: {image}</code></pre>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== WHY COMPOSITING ===================== -->
+  <section class="wrap" aria-labelledby="goal-h">
+    <h2 id="goal-h">Why compose the goal instead of generating it?</h2>
+    <div class="two-col two-col-wide-left">
+      <figure class="card">
+        <img src="static/images/paper/fig4_diffusion_baselines.webp" width="1800" height="1500" loading="lazy"
+             alt="Goal-image generation for 'Two finger grippers grasping the center of each side of the blue square object'. Input image and expected output, compared with DALL-E (an overly intricate gripper), SuSIE and DiffEdit (wrong square orientation), and Imagic (human fingers).">
+        <figcaption>Diffusion-based generators and editors miss the details a grasp depends on: DALL-E invents an intricate gripper, SuSIE and DiffEdit misalign the square, and Imagic draws human fingers.</figcaption>
+      </figure>
+      <div class="prose">
+        <p>The goal grasp is usually a <em>small adjustment</em> of the current one, so the goal image must keep the target object, the gripper and their spatial relationship intact.</p>
+        <p>Image-generation (DALL-E) and image-editing models (SuSIE, DiffEdit, Imagic) fail to do this reliably, while a simple, deterministic blend of the inpainted background, the gripper and the transformed object produces realistic, structurally faithful goals.</p>
+        <p>Images also make a natural interface: they encode spatial relations and orientations unambiguously, and they are what VLMs are best at reasoning about.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== RESULTS: RLBENCH ===================== -->
+  <section class="band" aria-labelledby="results-h">
+    <div class="wrap">
+      <h2 id="results-h">Results</h2>
+      <h3 class="sub">RLBench: 18 tasks, four base policies</h3>
+      <p class="lede narrow-text">GraspCorrect is added to four pre-trained manipulation policies on 18 RLBench tasks (mean ± std over three random object placements per example). The first five tasks are where state-of-the-art methods stay below 80% success. Tasks that involve no grasp leave the module inactive (—).</p>
+
+      <div class="card results-card">
+        <div class="controls-row">
+          <div class="segmented" role="tablist" aria-label="Base policy" id="model-tabs"></div>
+          <div class="segmented segmented-sm" role="tablist" aria-label="View" id="view-tabs">
+            <button type="button" role="tab" aria-selected="true" data-view="chart">Chart</button>
+            <button type="button" role="tab" aria-selected="false" data-view="table">Table</button>
+          </div>
+        </div>
+        <div class="stat-row" id="rl-stats"></div>
+        <p class="chart-legend" aria-hidden="true">
+          <span class="li"><span class="key key-base"></span><span id="legend-base">Base policy</span></span>
+          <span class="li"><span class="key key-ours"></span><span id="legend-ours">+ GraspCorrect</span></span>
+        </p>
+        <div id="rl-chart" class="chart chart-rl"></div>
+        <div id="rl-table" class="table-wrap" hidden></div>
+      </div>
+
+      <h3 class="sub">CALVIN: long-horizon, unseen environment (ABC → D)</h3>
+      <p class="lede narrow-text">Success rate for completing 1–5 consecutive tasks over 100 five-task sequences, and the average length (0–5). GraspCorrect improves every baseline, with average-length gains from 0.1 to 0.8.</p>
+      <div class="calvin-grid" id="calvin-grid"></div>
+      <details class="card table-details">
+        <summary>Show CALVIN table</summary>
+        <div id="calvin-table" class="table-wrap"></div>
+      </details>
+
+      <div class="two-col results-extra">
+        <div class="card">
+          <h3>Grasp accuracy</h3>
+          <p class="muted">Deviation of the predicted action from successful demonstrations (<em>insert peg</em>).</p>
+          <div class="stat-row stat-row-2">
+            <div class="stat"><span class="stat-label">Avg. squared distance</span><span class="stat-value">1.88 <span class="arrow">→</span> 1.15</span><span class="stat-sub">before → after GraspCorrect</span></div>
+            <div class="stat"><span class="stat-label">Accurate grasps</span><span class="stat-value">+18.75%</span><span class="stat-sub">distance below 1.52</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Action weighting <var>λ</var></h3>
+          <p class="muted">Weight on the position noise term (<em>insert peg</em>). Orientation matters most; performance degrades gracefully away from the optimum.</p>
+          <div class="table-wrap">
+            <table class="data-table compact">
+              <thead><tr><th scope="row"><var>λ</var></th><th>1.0</th><th>0.5</th><th class="hl">0.2</th><th>0.1</th></tr></thead>
+              <tbody><tr><th scope="row">Success (%)</th><td>78.7±16.2</td><td>77.3±9.2</td><td class="hl"><strong>82.7±2.3</strong></td><td>77.3±10.1</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== QUALITATIVE ===================== -->
+  <section class="wrap" aria-labelledby="qual-h">
+    <h2 id="qual-h">Qualitative results</h2>
+
+    <div class="two-col two-col-wide-left">
+      <figure class="card">
+        <img src="static/images/paper/fig6_qualitative.webp" width="1100" height="1143" loading="lazy"
+             alt="Manipulation with and without GraspCorrect on insert peg and place cups: initial grasp and visual goal, grasp execution, and final action. Without GraspCorrect the final action fails; with it, it succeeds.">
+        <figcaption><strong>With vs. without GraspCorrect</strong> on <em>insert peg</em> (left) and <em>place cups</em> (right). Correcting the initial grasp turns both failures into successes.</figcaption>
+      </figure>
+      <div>
+        <h3>Before and after correction</h3>
+        <p class="muted">Base-policy grasp (before) and the grasp after GraspCorrect (after). Drag the handle to compare.</p>
+        <div class="gallery" id="gallery"></div>
+      </div>
+    </div>
+
+    <h3 class="sub">Comparison with Contact-GraspNet</h3>
+    <div class="card">
+      <div class="fig7" id="fig7"></div>
+      <p class="figcap">Top: ground-truth grasps from successful RLBench demonstrations. Middle: Contact-GraspNet (red markers show predicted gripper poses). Bottom: GraspCorrect, which stays close to the demonstrations while Contact-GraspNet struggles on object–task combinations outside its training settings.</p>
+    </div>
+
+    <h3 class="sub">Training data</h3>
+    <figure class="card">
+      <img src="static/images/paper/fig5_data_generation.webp" width="1763" height="568" loading="lazy"
+           alt="Data generation in RLBench: waypoints are randomly varied; the resulting grasp pose with variation is saved; the grasp pose without variation is the stable reference.">
+      <figcaption>Training pairs are generated in simulation by randomising the planner's waypoints (left) to obtain correction-needed grasps (middle), paired with the stable grasp from the unperturbed run (right): 200 pairs per task.</figcaption>
+    </figure>
+  </section>
+
+  <!-- ===================== LIMITATIONS ===================== -->
+  <section class="wrap narrow" aria-labelledby="limits-h">
+    <h2 id="limits-h">Limitations</h2>
+    <ul class="plain">
+      <li>Relies on top-view imagery, which simplifies grasp guidance but can miss geometric features in complex 3-D scenes.</li>
+      <li>Acts only at the grasp: failures earlier in the pipeline (approach planning, localisation) or after it (placement orientation, task constraints) are not addressed.</li>
+      <li>Uses vision only; force and tactile feedback could further refine grasps based on material, friction and stability.</li>
+    </ul>
+  </section>
+
+  <!-- ===================== BIBTEX ===================== -->
+  <section class="wrap narrow" id="bibtex" aria-labelledby="bibtex-h">
+    <h2 id="bibtex-h">BibTeX</h2>
+    <div class="bibtex card">
+      <button type="button" class="copy-btn" id="copy-bib">Copy</button>
+<pre><code id="bib-text">@article{lee2025graspcorrect,
+  title   = {GraspCorrect: Robotic Grasp Correction via Vision-Language Model-Guided Feedback},
+  author  = {Lee, Sungjae and Hong, Yeonjoo and Kim, Kwang In},
+  journal = {arXiv preprint arXiv:2503.15035},
+  year    = {2025}
+}</code></pre>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap narrow">
+    <p><strong>Acknowledgments.</strong> This work was supported by the National Research Foundation of Korea (NRF) grant (No. 2021R1A2C2012195, 33%) and the Institute of Information &amp; Communications Technology Planning &amp; Evaluation (IITP) grants (No. RS-2019-II191906, AI Graduate School Program, POSTECH, 33%; and No. RS-2022-II220290, Visual Intelligence for Space-Time Understanding and Generation, 33%), funded by the Korean government (MSIT).</p>
+  </div>
+</footer>
+
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<script src="static/js/assets-data.js"></script>
+<script src="static/js/results-data.js"></script>
+<script src="static/js/main.js"></script>
+</body>
+</html>
