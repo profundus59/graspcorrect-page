@@ -1,7 +1,7 @@
 # GraspCorrect — project page
 
-This is an unofficial project page for the paper below. I made the page; the research is
-entirely the work of the paper's authors.
+This is an unofficial companion page to the paper below. While I designed and built this
+page, the research it showcases belongs entirely to the paper's authors.
 
 ## The paper
 **GraspCorrect: Robotic Grasp Correction via Vision-Language Model-Guided Feedback**
